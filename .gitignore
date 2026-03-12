@@ -1,2 +1,1 @@
-embeddings.db
-cache.json
+__pycache__

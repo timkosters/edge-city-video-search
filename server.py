@@ -20,6 +20,7 @@ import numpy as np
 from google import genai
 from google.genai import types
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 # ── Config ────────────────────────────────────────────────────────────────
 
@@ -145,6 +146,9 @@ def _format_result(drive_id, score, rank):
 
 mcp = FastMCP(
     "edge-city-videos",
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=False,
+    ),
     instructions=(
         "Search and browse Edge City's video library (5,000+ clips from events "
         "like Edge Esmeralda, Edge City Lanna, Edge City Patagonia, etc). "
@@ -380,6 +384,8 @@ if __name__ == "__main__":
     transport = os.environ.get("MCP_TRANSPORT", "stdio")
     if transport == "streamable-http":
         port = int(os.environ.get("PORT", 8000))
-        mcp.run(transport="streamable-http", host="0.0.0.0", port=port)
+        mcp.settings.host = "0.0.0.0"
+        mcp.settings.port = port
+        mcp.run(transport="streamable-http")
     else:
         mcp.run(transport="stdio")
