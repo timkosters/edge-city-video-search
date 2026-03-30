@@ -112,7 +112,7 @@ def _embed_query(text):
 
 # ── Core search logic (shared by MCP + Web API) ──────────────────────────
 
-def _do_search(query, top_n=10, event="", content_type="", min_quality=""):
+def _do_search(query, top_n=10, event="", content_type="", min_quality="", media_type=""):
     """Returns list of result dicts."""
     if _ids is None:
         _load_index()
@@ -155,6 +155,11 @@ def _do_search(query, top_n=10, event="", content_type="", min_quality=""):
             else False
             for id_ in _ids
         ])
+    if media_type:
+        mask &= np.array([
+            _results_by_id.get(id_, {}).get("media_type", "video").lower() == media_type.lower()
+            for id_ in _ids
+        ])
 
     filtered = np.where(mask)[0]
     if len(filtered) == 0:
@@ -179,6 +184,7 @@ def _do_search(query, top_n=10, event="", content_type="", min_quality=""):
             "drive_id": drive_id,
             "title": r.get("title") or r.get("name", "Unknown"),
             "event": r.get("event_code", "unknown"),
+            "media_type": r.get("media_type", "video"),
             "content_type": r.get("content_type", "unknown"),
             "quality": r.get("video_quality", "unknown"),
             "mood": r.get("mood", "unknown"),
@@ -193,7 +199,7 @@ def _do_search(query, top_n=10, event="", content_type="", min_quality=""):
 
 
 def _do_browse(event="", content_type="", mood="", quality="",
-               setting="", theme="", best_use="", limit=15):
+               setting="", theme="", best_use="", media_type="", limit=15):
     """Returns list of result dicts."""
     if _results_list is None:
         _load_index()
@@ -224,6 +230,8 @@ def _do_browse(event="", content_type="", mood="", quality="",
                 uses = [uses]
             if not any(best_use.lower() in u.lower() for u in uses):
                 continue
+        if media_type and r.get("media_type", "video").lower() != media_type.lower():
+            continue
         matches.append(r)
 
     quality_rank = {
@@ -251,6 +259,7 @@ def _do_browse(event="", content_type="", mood="", quality="",
             "drive_id": drive_id,
             "title": r.get("title") or r.get("name", "Unknown"),
             "event": r.get("event_code", "?"),
+            "media_type": r.get("media_type", "video"),
             "content_type": r.get("content_type", "?"),
             "quality": r.get("video_quality", "?"),
             "mood": r.get("mood", "?"),
@@ -273,16 +282,20 @@ def _do_stats():
     content_types = {}
     qualities = {}
     moods = {}
+    media_types = {}
     for r in _results_list:
         events[r.get("event_code", "unknown")] = events.get(r.get("event_code", "unknown"), 0) + 1
         content_types[r.get("content_type", "unknown")] = content_types.get(r.get("content_type", "unknown"), 0) + 1
         qualities[r.get("video_quality", "unknown")] = qualities.get(r.get("video_quality", "unknown"), 0) + 1
         moods[r.get("mood", "unknown")] = moods.get(r.get("mood", "unknown"), 0) + 1
+        mt = r.get("media_type", "video")
+        media_types[mt] = media_types.get(mt, 0) + 1
 
     return {
         "total_clips": len(_results_list),
         "video_embedded": int(_has_video.sum()) if _has_video is not None else 0,
         "by_event": dict(sorted(events.items(), key=lambda x: -x[1])),
+        "by_media_type": dict(sorted(media_types.items(), key=lambda x: -x[1])),
         "by_content_type": dict(sorted(content_types.items(), key=lambda x: -x[1])),
         "by_quality": dict(sorted(qualities.items(), key=lambda x: -x[1])),
         "by_mood": dict(sorted(moods.items(), key=lambda x: -x[1])),
@@ -328,17 +341,19 @@ def search_videos(
     event: str = "",
     content_type: str = "",
     min_quality: str = "",
+    media_type: str = "",
 ) -> str:
-    """Search Edge City video clips using natural language.
+    """Search Edge City media library (videos + photos) using natural language.
 
     Args:
         query: What you're looking for, e.g. "people celebrating at sunset"
         top_n: Number of results (default 10, max 30)
         event: Filter: EE24, ECL24, EE25, ECP25, ECA25, ECSA25, ECB25, EE26
-        content_type: Filter: b-roll, interview, talk, panel, demo, etc.
+        content_type: Filter: b-roll, interview, talk, panel, demo, portrait, landscape-photo, etc.
         min_quality: Minimum: broadcast, professional, prosumer, phone
+        media_type: Filter: video, photo (empty = all)
     """
-    results = _do_search(query, top_n, event, content_type, min_quality)
+    results = _do_search(query, top_n, event, content_type, min_quality, media_type)
     if not results:
         return "No clips matched your filters. Try broadening your search."
     parts = [
@@ -360,21 +375,23 @@ def browse_videos(
     setting: str = "",
     theme: str = "",
     best_use: str = "",
+    media_type: str = "",
     limit: int = 15,
 ) -> str:
-    """Browse video library by metadata filters.
+    """Browse media library by metadata filters.
 
     Args:
         event: EE24, ECL24, EE25, ECP25, ECA25, ECSA25, ECB25, EE26
-        content_type: b-roll, interview, talk, panel, demo, social-moment, etc.
+        content_type: b-roll, interview, talk, panel, demo, social-moment, portrait, landscape-photo, etc.
         mood: energetic, contemplative, celebratory, professional, casual, etc.
         quality: broadcast, professional, prosumer, phone, screen-recording, low
         setting: indoor-stage, indoor-workshop, outdoor-nature, outdoor-village, etc.
         theme: community, technology, governance, AI, biotech, crypto, art, etc.
-        best_use: social-media-reel, b-roll-background, highlight-reel, etc.
+        best_use: social-media-reel, b-roll-background, highlight-reel, website-hero, etc.
+        media_type: video, photo (empty = all)
         limit: Max results (default 15, max 50)
     """
-    results = _do_browse(event, content_type, mood, quality, setting, theme, best_use, limit)
+    results = _do_browse(event, content_type, mood, quality, setting, theme, best_use, media_type, limit)
     if not results:
         return "No clips matched those filters. Try fewer or different filters."
     parts = [f"Found {len(results)} clips matching filters\n"]
@@ -527,7 +544,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <div class="auth-wall active" id="authWall">
   <div class="auth-box">
     <h2>Edge City Video Search</h2>
-    <p>Search 5,000+ video clips from Edge City events</p>
+    <p>Search videos and photos from Edge City events</p>
     <input type="password" id="codeInput" placeholder="Enter access code" autofocus>
     <div class="error" id="authError"></div>
   </div>
@@ -536,7 +553,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <div class="search-ui" id="searchUI">
   <div class="container">
     <h1>Edge City Video Search</h1>
-    <p class="subtitle">Search 5,000+ clips from Edge Esmeralda, Edge City Lanna, Patagonia, and more</p>
+    <p class="subtitle">Search videos and photos from Edge Esmeralda, Edge City Lanna, Patagonia, and more</p>
 
     <div class="tabs">
       <div class="tab active" data-tab="search">Search</div>
@@ -572,6 +589,11 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="ceremony">Ceremony</option>
           <option value="workshop">Workshop</option>
           <option value="montage">Montage</option>
+        </select>
+        <select id="filterMedia">
+          <option value="">All media</option>
+          <option value="video">Video only</option>
+          <option value="photo">Photos only</option>
         </select>
         <select id="filterQuality">
           <option value="">Any quality</option>
@@ -616,6 +638,11 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="casual">Casual</option>
           <option value="intimate">Intimate</option>
           <option value="dramatic">Dramatic</option>
+        </select>
+        <select id="browseMedia">
+          <option value="">All media</option>
+          <option value="video">Video only</option>
+          <option value="photo">Photos only</option>
         </select>
         <select id="browseQuality">
           <option value="">Any quality</option>
@@ -715,6 +742,7 @@ async function doSearch() {
         event: document.getElementById('filterEvent').value,
         content_type: document.getElementById('filterType').value,
         min_quality: document.getElementById('filterQuality').value,
+        media_type: document.getElementById('filterMedia').value,
       })
     });
     if (res.status === 403) { location.reload(); return; }
@@ -742,6 +770,7 @@ async function doBrowse() {
         quality: document.getElementById('browseQuality').value,
         theme: document.getElementById('browseTheme').value,
         best_use: document.getElementById('browseBestUse').value,
+        media_type: document.getElementById('browseMedia').value,
         limit: 30,
       })
     });
@@ -771,6 +800,7 @@ function showStats(s) {
     </div>
     <div class="stats-grid">
       ${statsCard('By Event', s.by_event)}
+      ${s.by_media_type ? statsCard('By Media Type', s.by_media_type) : ''}
       ${statsCard('By Content Type', s.by_content_type)}
       ${statsCard('By Quality', s.by_quality)}
       ${statsCard('By Mood', s.by_mood)}
@@ -791,11 +821,12 @@ function renderCard(r) {
       ${r.score != null ? `<div class="result-score">${r.score.toFixed(3)}</div>` : ''}
     </div>
     <div class="result-meta">
+      <span class="tag" style="${r.media_type==='photo'?'background:#1a2a1a;color:#8bc34a;border-color:#2a3a2a':''}">${r.media_type==='photo'?'📷 Photo':'🎬 Video'}</span>
       <span class="tag event">${esc(r.event)}</span>
       <span class="tag">${esc(r.content_type)}</span>
       <span class="tag quality">${esc(r.quality)}</span>
       <span class="tag">${esc(r.mood)}</span>
-      <span class="tag">${Math.round(r.duration_s)}s</span>
+      ${r.media_type!=='photo'?`<span class="tag">${Math.round(r.duration_s)}s</span>`:''}
     </div>
     ${r.description ? `<div class="result-desc">${esc(r.description)}</div>` : ''}
     ${r.themes ? `<div style="font-size:0.8rem;color:#777;margin-bottom:4px">Themes: ${esc(r.themes)}</div>` : ''}
@@ -833,6 +864,7 @@ async def api_search(request: Request):
         event=body.get("event", ""),
         content_type=body.get("content_type", ""),
         min_quality=body.get("min_quality", ""),
+        media_type=body.get("media_type", ""),
     )
     return JSONResponse({
         "results": results,
@@ -852,6 +884,7 @@ async def api_browse(request: Request):
         setting=body.get("setting", ""),
         theme=body.get("theme", ""),
         best_use=body.get("best_use", ""),
+        media_type=body.get("media_type", ""),
         limit=body.get("limit", 15),
     )
     return JSONResponse({"results": results})
